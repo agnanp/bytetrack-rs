@@ -1,0 +1,20 @@
+# Rust build artifacts
+/target/
+
+# Python virtualenvs & caches
+/.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Upstream reference clone & large media/model binaries
+/ByteTrack/
+/model/*.pt
+/model/*.onnx
+/videos/*.mp4
+/videos/*.avi
+/videos/*.mkv

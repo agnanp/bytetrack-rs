@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "bytetrack-rs"
+version = "0.1.0"
+description = "Pure Rust ByteTrack multi-object tracker with Python bindings"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[tool.maturin]
+features = ["python"]
+module-name = "bytetrack_rs"

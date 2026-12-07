@@ -1,0 +1,22 @@
+[package]
+name = "bytetrack-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Pure Rust ByteTrack multi-object tracker with optional Python bindings"
+
+[lib]
+name = "bytetrack_rs"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3", "dep:numpy"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
+numpy = { version = "0.23", optional = true }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
