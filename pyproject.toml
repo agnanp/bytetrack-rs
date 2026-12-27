@@ -6,8 +6,13 @@ build-backend = "maturin"
 name = "bytetrack-rs"
 version = "0.1.0"
 description = "Pure Rust ByteTrack multi-object tracker with Python bindings"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = ["numpy"]
+
+[project.urls]
+Repository = "https://github.com/agnanp/bytetrack-rs"
 
 [tool.maturin]
 features = ["python"]

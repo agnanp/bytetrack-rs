@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 description = "Pure Rust ByteTrack multi-object tracker with optional Python bindings"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/agnanp/bytetrack-rs"
+keywords = ["bytetrack", "tracking", "computer-vision", "kalman-filter", "mot"]
+categories = ["computer-vision", "algorithms"]
+exclude = ["openspec/", "tests/", "examples/", "uv.lock", "pyproject.toml", ".github/"]
 
 [lib]
 name = "bytetrack_rs"
