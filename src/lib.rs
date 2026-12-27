@@ -11,5 +11,5 @@ pub mod matching;
 mod python;
 
 pub use basetrack::TrackState;
-pub use byte_tracker::{BYTETracker, ByteTrackConfig, STrack};
+pub use byte_tracker::{BYTETracker, ByteTrackConfig, ConfigError, STrack};
 pub use kalman_filter::KalmanFilter;

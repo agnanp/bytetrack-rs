@@ -1,6 +1,31 @@
+use std::error::Error;
+use std::fmt;
+
 use crate::basetrack::TrackState;
 use crate::kalman_filter::{Covariance, KalmanFilter, Mean, Measurement};
 use crate::matching::{assign_iou_boxes, box_iou, Assignment, MatchingScratch};
+
+/// Error returned when [`ByteTrackConfig`] contains invalid thresholds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConfigError {
+    InvalidTrackThresh(f64),
+    InvalidMatchThresh(f64),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::InvalidTrackThresh(v) => {
+                write!(f, "track_thresh must be finite and in [0.0, 1.0], got {v}")
+            }
+            Self::InvalidMatchThresh(v) => {
+                write!(f, "match_thresh must be finite and in [0.0, 1.0], got {v}")
+            }
+        }
+    }
+}
+
+impl Error for ConfigError {}
 
 /// Configuration for [`BYTETracker`].
 #[derive(Debug, Clone, Copy)]
@@ -10,6 +35,24 @@ pub struct ByteTrackConfig {
     pub match_thresh: f64,
     pub frame_rate: usize,
     pub mot20: bool,
+}
+
+impl ByteTrackConfig {
+    /// Validate that thresholds are finite and within `[0.0, 1.0]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] if `track_thresh` or `match_thresh` is `NaN`,
+    /// infinite, or outside `[0.0, 1.0]`.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if !self.track_thresh.is_finite() || !(0.0..=1.0).contains(&self.track_thresh) {
+            return Err(ConfigError::InvalidTrackThresh(self.track_thresh));
+        }
+        if !self.match_thresh.is_finite() || !(0.0..=1.0).contains(&self.match_thresh) {
+            return Err(ConfigError::InvalidMatchThresh(self.match_thresh));
+        }
+        Ok(())
+    }
 }
 
 impl Default for ByteTrackConfig {
@@ -35,8 +78,7 @@ pub struct STrack {
     pub start_frame: usize,
     pub tracklet_len: usize,
     init_tlwh: [f64; 4],
-    mean: Option<Mean>,
-    covariance: Option<Covariance>,
+    kf_state: Option<(Mean, Covariance)>,
 }
 
 impl STrack {
@@ -51,8 +93,7 @@ impl STrack {
             start_frame: 0,
             tracklet_len: 0,
             init_tlwh: tlwh,
-            mean: None,
-            covariance: None,
+            kf_state: None,
         }
     }
 
@@ -60,7 +101,7 @@ impl STrack {
     #[must_use]
     #[inline]
     pub fn tlwh(&self) -> [f64; 4] {
-        let Some(mean) = self.mean else {
+        let Some((mean, _)) = self.kf_state else {
             return self.init_tlwh;
         };
         let w = mean[2] * mean[3];
@@ -96,21 +137,17 @@ impl STrack {
 
     #[inline]
     fn predict(&mut self, kf: KalmanFilter) {
-        if let (Some(mut mean), Some(cov)) = (self.mean, self.covariance) {
+        if let Some((mut mean, cov)) = self.kf_state {
             if self.state != TrackState::Tracked {
                 mean[7] = 0.0;
             }
-            let (new_mean, new_cov) = kf.predict(mean, cov);
-            self.mean = Some(new_mean);
-            self.covariance = Some(new_cov);
+            self.kf_state = Some(kf.predict(mean, cov));
         }
     }
 
     fn activate(&mut self, kf: KalmanFilter, frame_id: usize, track_id: u64) {
         self.track_id = track_id;
-        let (mean, cov) = kf.initiate(Self::tlwh_to_xyah(self.init_tlwh));
-        self.mean = Some(mean);
-        self.covariance = Some(cov);
+        self.kf_state = Some(kf.initiate(Self::tlwh_to_xyah(self.init_tlwh)));
         self.tracklet_len = 0;
         self.state = TrackState::Tracked;
         if frame_id == 1 {
@@ -121,10 +158,8 @@ impl STrack {
     }
 
     fn re_activate(&mut self, kf: KalmanFilter, new_track: &STrack, frame_id: usize) {
-        if let (Some(mean), Some(cov)) = (self.mean, self.covariance) {
-            let (new_mean, new_cov) = kf.update(mean, cov, Self::tlwh_to_xyah(new_track.tlwh()));
-            self.mean = Some(new_mean);
-            self.covariance = Some(new_cov);
+        if let Some((mean, cov)) = self.kf_state {
+            self.kf_state = Some(kf.update(mean, cov, Self::tlwh_to_xyah(new_track.tlwh())));
         }
         self.tracklet_len = 0;
         self.state = TrackState::Tracked;
@@ -136,10 +171,8 @@ impl STrack {
     fn update(&mut self, kf: KalmanFilter, new_track: &STrack, frame_id: usize) {
         self.frame_id = frame_id;
         self.tracklet_len += 1;
-        if let (Some(mean), Some(cov)) = (self.mean, self.covariance) {
-            let (new_mean, new_cov) = kf.update(mean, cov, Self::tlwh_to_xyah(new_track.tlwh()));
-            self.mean = Some(new_mean);
-            self.covariance = Some(new_cov);
+        if let Some((mean, cov)) = self.kf_state {
+            self.kf_state = Some(kf.update(mean, cov, Self::tlwh_to_xyah(new_track.tlwh())));
         }
         self.state = TrackState::Tracked;
         self.is_activated = true;
@@ -199,6 +232,22 @@ impl BYTETracker {
             lost_stracks: Vec::new(),
             scratch: TrackerScratch::default(),
         }
+    }
+
+    /// Construct a tracker after validating [`ByteTrackConfig`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError`] if `config.track_thresh` or `config.match_thresh`
+    /// is non-finite or outside `[0.0, 1.0]`.
+    pub fn try_new(config: ByteTrackConfig) -> Result<Self, ConfigError> {
+        config.validate()?;
+        Ok(Self::new(config))
+    }
+
+    /// Zero-clone iterator over currently activated tracks.
+    pub fn active_tracks(&self) -> impl Iterator<Item = &STrack> {
+        self.tracked_stracks.iter().filter(|t| t.is_activated)
     }
 
     fn split_detections(
@@ -263,37 +312,41 @@ impl BYTETracker {
             self.split_detections(detections_in, img_info, img_size);
 
         // Move existing tracked_stracks into confirmed vs unconfirmed (zero clone).
-        let mut unconfirmed: Vec<STrack> = Vec::new();
-        let mut strack_pool: Vec<STrack> =
+        let mut unconfirmed: Vec<Option<STrack>> = Vec::new();
+        let mut strack_pool: Vec<Option<STrack>> =
             Vec::with_capacity(self.tracked_stracks.len() + self.lost_stracks.len());
         for track in self.tracked_stracks.drain(..) {
             if track.is_activated {
-                strack_pool.push(track);
+                strack_pool.push(Some(track));
             } else {
-                unconfirmed.push(track);
+                unconfirmed.push(Some(track));
             }
         }
 
         // Step 2: First association pool = confirmed tracked + lost (deduplicated by track_id)
         self.scratch.id_set.clear();
-        self.scratch
-            .id_set
-            .extend(strack_pool.iter().map(|t| t.track_id));
+        self.scratch.id_set.extend(
+            strack_pool
+                .iter()
+                .filter_map(|t| t.as_ref().map(|s| s.track_id)),
+        );
         self.scratch.id_set.sort_unstable();
         for track in self.lost_stracks.drain(..) {
             if self.scratch.id_set.binary_search(&track.track_id).is_err() {
-                strack_pool.push(track);
+                strack_pool.push(Some(track));
             }
         }
 
-        for track in &mut strack_pool {
+        for track in strack_pool.iter_mut().flatten() {
             track.predict(kf);
         }
 
         self.scratch.tlbr_a.clear();
-        self.scratch
-            .tlbr_a
-            .extend(strack_pool.iter().map(STrack::tlbr));
+        self.scratch.tlbr_a.extend(
+            strack_pool
+                .iter()
+                .filter_map(|t| t.as_ref().map(STrack::tlbr)),
+        );
         self.scratch.tlbr_b.clear();
         self.scratch
             .tlbr_b
@@ -321,14 +374,15 @@ impl BYTETracker {
         let mut newly_lost: Vec<STrack> = Vec::new();
 
         for &(itracked, idet) in &self.scratch.assign_first.matches {
-            let track = &mut strack_pool[itracked];
-            let det = &detections[idet];
-            if track.state == TrackState::Tracked {
-                track.update(kf, det, frame_id);
-            } else {
-                track.re_activate(kf, det, frame_id);
+            if let Some(mut track) = strack_pool[itracked].take() {
+                let det = &detections[idet];
+                if track.state == TrackState::Tracked {
+                    track.update(kf, det, frame_id);
+                } else {
+                    track.re_activate(kf, det, frame_id);
+                }
+                next_tracked.push(track);
             }
-            next_tracked.push(track.clone());
         }
 
         // Step 3: Second association with low-score detections
@@ -339,7 +393,11 @@ impl BYTETracker {
                 .unmatched_a
                 .iter()
                 .copied()
-                .filter(|&i| strack_pool[i].state == TrackState::Tracked),
+                .filter(|&i| {
+                    strack_pool[i]
+                        .as_ref()
+                        .is_some_and(|t| t.state == TrackState::Tracked)
+                }),
         );
 
         self.scratch.tlbr_a.clear();
@@ -347,7 +405,7 @@ impl BYTETracker {
             self.scratch
                 .r_tracked_indices
                 .iter()
-                .map(|&i| strack_pool[i].tlbr()),
+                .filter_map(|&i| strack_pool[i].as_ref().map(STrack::tlbr)),
         );
         self.scratch.tlbr_b.clear();
         self.scratch
@@ -363,24 +421,27 @@ impl BYTETracker {
         );
 
         for &(ir, idet) in &self.scratch.assign_second.matches {
-            let track = &mut strack_pool[self.scratch.r_tracked_indices[ir]];
-            let det = &detections_second[idet];
-            track.update(kf, det, frame_id);
-            next_tracked.push(track.clone());
+            if let Some(mut track) = strack_pool[self.scratch.r_tracked_indices[ir]].take() {
+                track.update(kf, &detections_second[idet], frame_id);
+                next_tracked.push(track);
+            }
         }
         for &ir in &self.scratch.assign_second.unmatched_a {
-            let track = &mut strack_pool[self.scratch.r_tracked_indices[ir]];
-            if track.state != TrackState::Lost {
-                track.state = TrackState::Lost;
-                newly_lost.push(track.clone());
+            if let Some(mut track) = strack_pool[self.scratch.r_tracked_indices[ir]].take() {
+                if track.state != TrackState::Lost {
+                    track.state = TrackState::Lost;
+                    newly_lost.push(track);
+                }
             }
         }
 
         // Deal with unconfirmed tracks
         self.scratch.tlbr_a.clear();
-        self.scratch
-            .tlbr_a
-            .extend(unconfirmed.iter().map(STrack::tlbr));
+        self.scratch.tlbr_a.extend(
+            unconfirmed
+                .iter()
+                .filter_map(|t| t.as_ref().map(STrack::tlbr)),
+        );
         self.scratch.tlbr_b.clear();
         self.scratch.tlbr_b.extend(
             self.scratch
@@ -413,9 +474,10 @@ impl BYTETracker {
 
         for &(iu, idet_local) in &self.scratch.assign_unc.matches {
             let det_idx = self.scratch.assign_first.unmatched_b[idet_local];
-            let track = &mut unconfirmed[iu];
-            track.update(kf, &detections[det_idx], frame_id);
-            next_tracked.push(track.clone());
+            if let Some(mut track) = unconfirmed[iu].take() {
+                track.update(kf, &detections[det_idx], frame_id);
+                next_tracked.push(track);
+            }
         }
 
         // Step 4: Init new stracks
@@ -440,12 +502,13 @@ impl BYTETracker {
         self.scratch.id_set.sort_unstable();
 
         for &i in &self.scratch.assign_first.unmatched_a {
-            let track = &strack_pool[i];
-            if track.state == TrackState::Lost
-                && frame_id.saturating_sub(track.frame_id) <= max_time_lost
-                && self.scratch.id_set.binary_search(&track.track_id).is_err()
-            {
-                self.lost_stracks.push(track.clone());
+            if let Some(track) = strack_pool[i].take() {
+                if track.state == TrackState::Lost
+                    && frame_id.saturating_sub(track.frame_id) <= max_time_lost
+                    && self.scratch.id_set.binary_search(&track.track_id).is_err()
+                {
+                    self.lost_stracks.push(track);
+                }
             }
         }
         for track in newly_lost {
@@ -619,5 +682,46 @@ mod tests {
         let recovered = tracker.update(&[[280.0, 100.0, 320.0, 180.0, 0.9]], None, None);
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].track_id, 1);
+    }
+
+    #[test]
+    fn config_validation_rejects_invalid_thresholds() {
+        assert!(BYTETracker::try_new(ByteTrackConfig::default()).is_ok());
+
+        for bad in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+            let cfg_t = ByteTrackConfig {
+                track_thresh: bad,
+                ..Default::default()
+            };
+            assert!(matches!(
+                BYTETracker::try_new(cfg_t),
+                Err(ConfigError::InvalidTrackThresh(_))
+            ));
+
+            let cfg_m = ByteTrackConfig {
+                match_thresh: bad,
+                ..Default::default()
+            };
+            assert!(matches!(
+                BYTETracker::try_new(cfg_m),
+                Err(ConfigError::InvalidMatchThresh(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn active_tracks_iterator_matches_update_output() {
+        let mut tracker = BYTETracker::new(ByteTrackConfig::default());
+        let returned = tracker.update(
+            &[
+                [10.0, 10.0, 50.0, 50.0, 0.9],
+                [200.0, 200.0, 240.0, 240.0, 0.85],
+            ],
+            None,
+            None,
+        );
+        let iter_ids: Vec<u64> = tracker.active_tracks().map(|t| t.track_id).collect();
+        let ret_ids: Vec<u64> = returned.iter().map(|t| t.track_id).collect();
+        assert_eq!(iter_ids, ret_ids);
     }
 }

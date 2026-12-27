@@ -67,6 +67,13 @@ class TestByteTrackPythonBindings(unittest.TestCase):
         self.assertAlmostEqual(x2, 200.0, places=5)
         self.assertAlmostEqual(y2, 320.0, places=5)
 
+    def test_invalid_constructor_thresholds_raise_value_error(self) -> None:
+        for bad in (float("nan"), float("inf"), -0.1, 1.5):
+            with self.assertRaises(ValueError):
+                BYTETracker(track_thresh=bad)
+            with self.assertRaises(ValueError):
+                BYTETracker(match_thresh=bad)
+
 
 if __name__ == "__main__":
     unittest.main()

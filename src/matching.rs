@@ -653,7 +653,7 @@ mod tests {
         let res = linear_assignment(&cm, 0.8);
         assert_eq!(res.matches, Vec::new());
         assert_eq!(res.unmatched_a, vec![0, 1]);
-        assert_eq!(res.unmatched_b, Vec::new());
+        assert_eq!(res.unmatched_b, Vec::<usize>::new());
     }
 
     #[test]
@@ -661,7 +661,7 @@ mod tests {
         let cm = CostMatrix::new(2, 3, vec![0.1, 0.9, 0.8, 0.95, 0.2, 0.9]);
         let res = linear_assignment(&cm, 0.5);
         assert_eq!(res.matches, vec![(0, 0), (1, 1)]);
-        assert_eq!(res.unmatched_a, Vec::new());
+        assert_eq!(res.unmatched_a, Vec::<usize>::new());
         assert_eq!(res.unmatched_b, vec![2]);
     }
 

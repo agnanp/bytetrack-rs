@@ -1,5 +1,9 @@
 # bytetrack-rs
 
+[![Crates.io](https://img.shields.io/crates/v/bytetrack-rs.svg)](https://crates.io/crates/bytetrack-rs)
+[![PyPI](https://img.shields.io/pypi/v/bytetrack-rs.svg)](https://pypi.org/project/bytetrack-rs/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 `bytetrack-rs` is a pure Rust implementation of the ByteTrack multi-object
 tracker with optional Python bindings via PyO3 and NumPy. The Rust core has
 zero third-party runtime dependencies, forbids `unsafe` code when built without
@@ -37,16 +41,18 @@ reference Python ByteTrack against `bytetrack_rs` called from Python.
 
 ## Installation
 
-Install the Python package directly from this repository, or build a portable
-release wheel with `maturin`.
+Install prebuilt Python wheels from PyPI (Linux, macOS, and Windows for Python
+3.9–3.13):
 
 ```bash
-# Install into your active Python environment
-pip install /path/to/bytetrackrust
+pip install bytetrack-rs
 # or with uv
-uv pip install /path/to/bytetrackrust
+uv add bytetrack-rs
+```
 
-# Or build a portable release wheel
+To build from source instead:
+
+```bash
 maturin build --release
 pip install target/wheels/bytetrack_rs-*.whl
 ```
@@ -87,8 +93,12 @@ from detector input size to original image dimensions, pass
 
 ## Rust usage
 
-Add `bytetrack-rs` to your `Cargo.toml` (no `python` feature needed) and call
+Add `bytetrack-rs` from crates.io (no `python` feature needed) and call
 `BYTETracker::update()` with `&[[f64; 5]]` detections.
+
+```bash
+cargo add bytetrack-rs
+```
 
 ```rust
 use bytetrack_rs::{BYTETracker, ByteTrackConfig};

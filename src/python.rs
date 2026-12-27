@@ -68,7 +68,7 @@ impl PyBYTETracker {
         match_thresh: f64,
         frame_rate: usize,
         mot20: bool,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let config = ByteTrackConfig {
             track_thresh,
             track_buffer,
@@ -76,10 +76,12 @@ impl PyBYTETracker {
             frame_rate,
             mot20,
         };
-        Self {
-            inner: RustBYTETracker::new(config),
+        let inner = RustBYTETracker::try_new(config)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(Self {
+            inner,
             dets_buf: Vec::new(),
-        }
+        })
     }
 
     #[pyo3(signature = (detections, img_info=None, img_size=None))]

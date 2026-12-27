@@ -1,6 +1,6 @@
 [package]
 name = "bytetrack-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.80"
 description = "Pure Rust ByteTrack multi-object tracker with optional Python bindings"
@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/agnanp/bytetrack-rs"
 keywords = ["bytetrack", "tracking", "computer-vision", "kalman-filter", "mot"]
 categories = ["computer-vision", "algorithms"]
-exclude = ["openspec/", "tests/", "examples/", "uv.lock", "pyproject.toml", ".github/"]
+exclude = ["openspec/", "tests/", "examples/", "benches/", "uv.lock", "pyproject.toml", ".github/"]
 
 [lib]
 name = "bytetrack_rs"
@@ -22,6 +22,13 @@ python = ["dep:pyo3", "dep:numpy"]
 [dependencies]
 pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
 numpy = { version = "0.23", optional = true }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "tracker"
+harness = false
 
 [profile.release]
 lto = "fat"
