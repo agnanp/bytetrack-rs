@@ -95,61 +95,51 @@ impl PyBYTETracker {
     }
 }
 
+fn extract_array<T: numpy::Element + Copy + Into<f64>>(
+    arr: &PyReadonlyArray2<'_, T>,
+    out: &mut Vec<[f64; 5]>,
+) -> PyResult<()> {
+    let shape = arr.shape();
+    if shape[1] != 5 {
+        return Err(PyValueError::new_err(format!(
+            "detections must have shape (N, 5), got ({}, {})",
+            shape[0], shape[1]
+        )));
+    }
+    out.reserve(shape[0]);
+    if let Ok(slice) = arr.as_slice() {
+        for chunk in slice.chunks_exact(5) {
+            out.push([
+                chunk[0].into(),
+                chunk[1].into(),
+                chunk[2].into(),
+                chunk[3].into(),
+                chunk[4].into(),
+            ]);
+        }
+    } else {
+        for row in arr.as_array().rows() {
+            out.push([
+                row[0].into(),
+                row[1].into(),
+                row[2].into(),
+                row[3].into(),
+                row[4].into(),
+            ]);
+        }
+    }
+    Ok(())
+}
+
 fn extract_detections_into(obj: &Bound<'_, PyAny>, out: &mut Vec<[f64; 5]>) -> PyResult<()> {
     out.clear();
 
     if let Ok(arr) = obj.extract::<PyReadonlyArray2<'_, f64>>() {
-        let shape = arr.shape();
-        if shape[1] != 5 {
-            return Err(PyValueError::new_err(format!(
-                "detections must have shape (N, 5), got ({}, {})",
-                shape[0], shape[1]
-            )));
-        }
-        out.reserve(shape[0]);
-        if let Ok(slice) = arr.as_slice() {
-            for chunk in slice.chunks_exact(5) {
-                out.push([chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]]);
-            }
-        } else {
-            for row in arr.as_array().rows() {
-                out.push([row[0], row[1], row[2], row[3], row[4]]);
-            }
-        }
-        return Ok(());
+        return extract_array(&arr, out);
     }
 
     if let Ok(arr) = obj.extract::<PyReadonlyArray2<'_, f32>>() {
-        let shape = arr.shape();
-        if shape[1] != 5 {
-            return Err(PyValueError::new_err(format!(
-                "detections must have shape (N, 5), got ({}, {})",
-                shape[0], shape[1]
-            )));
-        }
-        out.reserve(shape[0]);
-        if let Ok(slice) = arr.as_slice() {
-            for chunk in slice.chunks_exact(5) {
-                out.push([
-                    f64::from(chunk[0]),
-                    f64::from(chunk[1]),
-                    f64::from(chunk[2]),
-                    f64::from(chunk[3]),
-                    f64::from(chunk[4]),
-                ]);
-            }
-        } else {
-            for row in arr.as_array().rows() {
-                out.push([
-                    f64::from(row[0]),
-                    f64::from(row[1]),
-                    f64::from(row[2]),
-                    f64::from(row[3]),
-                    f64::from(row[4]),
-                ]);
-            }
-        }
-        return Ok(());
+        return extract_array(&arr, out);
     }
 
     Err(PyValueError::new_err(

@@ -280,9 +280,9 @@ impl BYTETracker {
             .id_set
             .extend(strack_pool.iter().map(|t| t.track_id));
         self.scratch.id_set.sort_unstable();
-        for track in &self.lost_stracks {
+        for track in self.lost_stracks.drain(..) {
             if self.scratch.id_set.binary_search(&track.track_id).is_err() {
-                strack_pool.push(track.clone());
+                strack_pool.push(track);
             }
         }
 
@@ -365,11 +365,7 @@ impl BYTETracker {
         for &(ir, idet) in &self.scratch.assign_second.matches {
             let track = &mut strack_pool[self.scratch.r_tracked_indices[ir]];
             let det = &detections_second[idet];
-            if track.state == TrackState::Tracked {
-                track.update(kf, det, frame_id);
-            } else {
-                track.re_activate(kf, det, frame_id);
-            }
+            track.update(kf, det, frame_id);
             next_tracked.push(track.clone());
         }
         for &ir in &self.scratch.assign_second.unmatched_a {
@@ -435,7 +431,7 @@ impl BYTETracker {
             next_tracked.push(track);
         }
 
-        // Step 5: Prune expired lost tracks, remove reactivated tracks, append newly lost
+        // Step 5: Retain non-expired unmatched lost tracks (with updated KF state) + newly lost
         let max_time_lost = self.max_time_lost;
         self.scratch.id_set.clear();
         self.scratch
@@ -443,10 +439,15 @@ impl BYTETracker {
             .extend(next_tracked.iter().map(|t| t.track_id));
         self.scratch.id_set.sort_unstable();
 
-        self.lost_stracks.retain(|t| {
-            frame_id.saturating_sub(t.frame_id) <= max_time_lost
-                && self.scratch.id_set.binary_search(&t.track_id).is_err()
-        });
+        for &i in &self.scratch.assign_first.unmatched_a {
+            let track = &strack_pool[i];
+            if track.state == TrackState::Lost
+                && frame_id.saturating_sub(track.frame_id) <= max_time_lost
+                && self.scratch.id_set.binary_search(&track.track_id).is_err()
+            {
+                self.lost_stracks.push(track.clone());
+            }
+        }
         for track in newly_lost {
             if self.scratch.id_set.binary_search(&track.track_id).is_err() {
                 self.lost_stracks.push(track);
@@ -595,5 +596,28 @@ mod tests {
             Some((0.0, 0.0)),
         );
         assert!(res.is_empty());
+    }
+
+    #[test]
+    fn moving_track_recovers_after_multi_frame_occlusion() {
+        let mut tracker = BYTETracker::new(ByteTrackConfig::default());
+        // Establish constant rightward motion (+20 px/frame) on a 40x80 box.
+        for step in 0..6 {
+            let x = 100.0 + f64::from(step) * 20.0;
+            let tracks = tracker.update(&[[x, 100.0, x + 40.0, 180.0, 0.9]], None, None);
+            assert_eq!(tracks.len(), 1);
+            assert_eq!(tracks[0].track_id, 1);
+        }
+
+        // Occlude for 3 consecutive frames; box coasts +60 px while lost.
+        for _ in 0..3 {
+            let empty = tracker.update(&[], None, None);
+            assert!(empty.is_empty());
+        }
+
+        // Reappear at step 9 (x = 100 + 9*20 = 280), well beyond the step-5 box [200, 240].
+        let recovered = tracker.update(&[[280.0, 100.0, 320.0, 180.0, 0.9]], None, None);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].track_id, 1);
     }
 }

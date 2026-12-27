@@ -4,5 +4,4 @@ pub enum TrackState {
     New,
     Tracked,
     Lost,
-    Removed,
 }

@@ -1,11 +1,13 @@
-/// Dense row-major cost matrix.
+/// Dense row-major cost matrix (test oracle).
+#[cfg(test)]
 #[derive(Debug, Clone)]
-pub struct CostMatrix {
+pub(crate) struct CostMatrix {
     pub rows: usize,
     pub cols: usize,
     pub data: Vec<f64>,
 }
 
+#[cfg(test)]
 impl CostMatrix {
     #[must_use]
     pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Self {
@@ -112,8 +114,9 @@ pub fn box_iou(a: &[f64; 4], b: &[f64; 4]) -> f64 {
 }
 
 /// Compute `1.0 - IoU` distance matrix between two slices of `tlbr` boxes.
+#[cfg(test)]
 #[must_use]
-pub fn iou_distance(atlbrs: &[[f64; 4]], btlbrs: &[[f64; 4]]) -> CostMatrix {
+pub(crate) fn iou_distance(atlbrs: &[[f64; 4]], btlbrs: &[[f64; 4]]) -> CostMatrix {
     let rows = atlbrs.len();
     let cols = btlbrs.len();
     let mut data = Vec::with_capacity(rows * cols);
@@ -126,7 +129,8 @@ pub fn iou_distance(atlbrs: &[[f64; 4]], btlbrs: &[[f64; 4]]) -> CostMatrix {
 }
 
 /// Fuse `IoU` distance matrix with detection confidence scores: `1 - (1 - dist) * score`.
-pub fn fuse_score(cost_matrix: &mut CostMatrix, det_scores: &[f64]) {
+#[cfg(test)]
+pub(crate) fn fuse_score(cost_matrix: &mut CostMatrix, det_scores: &[f64]) {
     if cost_matrix.is_empty() {
         return;
     }
@@ -142,8 +146,9 @@ pub fn fuse_score(cost_matrix: &mut CostMatrix, det_scores: &[f64]) {
 
 /// Solve rectangular linear assignment with `cost_limit = thresh`
 /// (matching `lap.lapjv(..., extend_cost=True, cost_limit=thresh)`).
+#[cfg(test)]
 #[must_use]
-pub fn linear_assignment(cost_matrix: &CostMatrix, thresh: f64) -> Assignment {
+pub(crate) fn linear_assignment(cost_matrix: &CostMatrix, thresh: f64) -> Assignment {
     let mut scratch = MatchingScratch::default();
     let mut out = Assignment::default();
     linear_assignment_with_scratch(cost_matrix, thresh, &mut scratch, &mut out);
@@ -151,7 +156,8 @@ pub fn linear_assignment(cost_matrix: &CostMatrix, thresh: f64) -> Assignment {
 }
 
 /// Solve dense `CostMatrix` using sparse pruning, 1-to-1 fast path, and component LAPJV.
-pub fn linear_assignment_with_scratch(
+#[cfg(test)]
+pub(crate) fn linear_assignment_with_scratch(
     cost_matrix: &CostMatrix,
     thresh: f64,
     scratch: &mut MatchingScratch,
@@ -731,5 +737,46 @@ mod tests {
         assert_eq!(res.matches, vec![(0, 1)]);
         assert_eq!(res.unmatched_a, vec![1]);
         assert_eq!(res.unmatched_b, vec![0]);
+    }
+
+    #[test]
+    fn sweep_and_prune_20_plus_boxes_matches_dense_pipeline() {
+        // 24 tracks and 24 detections (>= 16 triggers sweep-and-prune) with overlapping clusters
+        // and widely separated boxes, in unsorted x order.
+        let mut a = Vec::with_capacity(24);
+        let mut b = Vec::with_capacity(24);
+        let mut scores = Vec::with_capacity(24);
+        for k in 0..24_u32 {
+            // 4 clusters of 3 overlapping boxes + 12 disjoint boxes, interleaved in reverse order.
+            let x = if k < 12 {
+                f64::from((k / 3) * 100 + (k % 3) * 4)
+            } else {
+                f64::from(500 + (24 - k) * 40)
+            };
+            let y = f64::from((k % 5) * 20);
+            a.push([x, y, x + 20.0, y + 20.0]);
+            b.push([x + 2.0, y + 1.0, x + 22.0, y + 21.0]);
+            scores.push(0.6 + f64::from(k % 4) * 0.1);
+        }
+        // Reverse b so sweep-and-prune must actually reorder by bx1.
+        b.reverse();
+        scores.reverse();
+
+        for det_scores in [Some(scores.as_slice()), None] {
+            let mut cm = iou_distance(&a, &b);
+            if let Some(s) = det_scores {
+                fuse_score(&mut cm, s);
+            }
+            let dense = linear_assignment(&cm, 0.8);
+
+            let mut scratch = MatchingScratch::default();
+            let mut fast = Assignment::default();
+            assign_iou_boxes(&a, &b, det_scores, 0.8, &mut scratch, &mut fast);
+
+            let dense_cost: f64 = dense.matches.iter().map(|&(i, j)| cm.get(i, j)).sum();
+            let fast_cost: f64 = fast.matches.iter().map(|&(i, j)| cm.get(i, j)).sum();
+            assert_eq!(dense.matches.len(), fast.matches.len());
+            assert!((dense_cost - fast_cost).abs() < 1e-12);
+        }
     }
 }

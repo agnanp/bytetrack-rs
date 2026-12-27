@@ -106,6 +106,8 @@ def main() -> None:
         fps,
         (width, height),
     )
+    if not writer.isOpened():
+        raise RuntimeError(f"Failed to open output video: {out_path}")
 
     tracker = BYTETracker(
         track_thresh=0.5,
