@@ -11,6 +11,9 @@ dist/
 build/
 .pytest_cache/
 
+# Local tool metadata
+/.serena/
+
 # Upstream reference clone & large media/model binaries
 /ByteTrack/
 /model/*.pt

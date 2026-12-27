@@ -78,9 +78,9 @@ def postprocess(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--video", default="videos/theft.mp4")
+    parser.add_argument("--video", default="videos/sample.mp4")
     parser.add_argument("--model", default="model/v9-m.onnx")
-    parser.add_argument("--output", default="videos/theft_tracked.mp4")
+    parser.add_argument("--output", default="videos/sample_tracked.mp4")
     parser.add_argument("--max-frames", type=int, default=0, help="0 = full video")
     parser.add_argument("--all-classes", action="store_true")
     args = parser.parse_args()
